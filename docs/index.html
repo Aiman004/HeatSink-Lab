@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>HeatSink Lab — Microchannel Thermal Design Explorer</title>
+<style>
+:root{--bg:#0f1226;--card:#1a1e3a;--ink:#f2f3ff;--mut:#aab0d6;--acc:#ff7a59;--acc2:#4cc9f0;--ok:#2ee6a8}
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:linear-gradient(160deg,#0f1226,#241536);color:var(--ink)}
+header{padding:28px 20px 8px;max-width:1100px;margin:auto}h1{margin:0;font-size:2rem}h1 span{color:var(--acc)}
+.sub{color:var(--mut);max-width:760px;line-height:1.5}.wrap{max-width:1100px;margin:auto;padding:16px 20px 40px;display:grid;grid-template-columns:340px 1fr;gap:16px}
+@media(max-width:820px){.wrap{grid-template-columns:1fr}}
+.card{background:var(--card);border:1px solid #ffffff22;border-radius:16px;padding:18px;box-shadow:0 10px 30px #0006}
+label{display:block;margin:14px 0 6px;color:var(--mut);font-size:.9rem}input[type=range]{width:100%}select{width:100%;padding:10px;border-radius:10px;border:1px solid #ffffff33;background:#12152e;color:var(--ink)}
+.val{color:var(--acc2);font-weight:700}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
+.metric{background:#12152e;border-radius:14px;padding:14px}.metric b{font-size:1.35rem;display:block}.metric small{color:var(--mut)}
+canvas{width:100%;height:260px;background:#12152e;border-radius:14px}button{background:var(--acc);color:#fff;border:0;padding:12px 18px;border-radius:12px;font-weight:700;cursor:pointer;margin-top:14px}
+.note{color:var(--mut);font-size:.88rem;line-height:1.55}.badge{display:inline-block;background:#2ee6a822;color:var(--ok);padding:4px 10px;border-radius:999px;font-size:.8rem}
+table{width:100%;border-collapse:collapse;font-size:.92rem}td,th{padding:8px;border-bottom:1px solid #ffffff1a;text-align:left}
+</style></head><body>
+<header><span class="badge">Computational Science Challenge · Engineering Simulations</span>
+<h1>HeatSink <span>Lab</span></h1>
+<p class="sub">An interactive analytical explorer for microchannel heat sinks. Compare smooth, cylindrical pin-fin and tapered pin-fin designs: thermal resistance, pressure drop and performance evaluation criterion (PEC) update live as you move the sliders. Built by Aiman Naveed.</p></header>
+<div class="wrap">
+<section class="card"><h2>Design inputs</h2>
+<label>Fin geometry</label><select id="geom"><option value="smooth">Smooth channel</option><option value="cyl">Cylindrical pin fins</option><option value="tapered" selected>Tapered pin fins</option></select>
+<label>Inlet velocity <span class="val" id="vVal"></span></label><input type="range" id="vel" min="0.1" max="1.2" step="0.05" value="0.6">
+<label>Taper angle <span class="val" id="aVal"></span></label><input type="range" id="angle" min="0" max="16" step="1" value="8">
+<label>Heat flux <span class="val" id="qVal"></span></label><input type="range" id="flux" min="10" max="120" step="5" value="50">
+<label>Channel width <span class="val" id="wVal"></span></label><input type="range" id="width" min="200" max="800" step="50" value="400">
+<label>Channel height <span class="val" id="hVal"></span></label><input type="range" id="height" min="200" max="1000" step="50" value="500">
+<button id="csv">Download sweep CSV</button>
+<p class="note">Model: water at ~20 °C, laminar developing-flow Nusselt correlation, friction-factor pressure drop, fin area-enhancement and form-drag multipliers. Analytical estimates for design exploration — not a substitute for CFD/COMSOL validation.</p>
+</section>
+<section>
+<div class="grid" id="metrics"></div>
+<div class="card" style="margin-top:16px"><h2>Velocity sweep — thermal resistance vs pressure drop</h2><canvas id="chart" width="900" height="360"></canvas>
+<p class="note">Orange: thermal resistance (K/W) · Blue: pressure drop (kPa), for the selected geometry.</p></div>
+<div class="card" style="margin-top:16px"><h2>Geometry comparison at current settings</h2><div id="table"></div>
+<p class="note" id="verdict"></p></div>
+</section></div>
+<script id="core">
+const WATER={rho:998,cp:4182,mu:0.001002,k:0.6,Pr:7.0};
+function geomFactors(geom,angleDeg){
+  if(geom==='smooth')return{area:1,drag:1};
+  if(geom==='cyl')return{area:2.85,drag:5.65};
+  const a=Math.max(0,Math.min(16,angleDeg));
+  return{area:2.85-0.055*a,drag:5.65*Math.exp(-0.105*a)};
+}
+function simulate(o){
+  const w=o.widthUm*1e-6,h=o.heightUm*1e-6,L=0.02,u=o.velocity;
+  const Dh=2*w*h/(w+h);
+  const Re=WATER.rho*u*Dh/WATER.mu;
+  const Gz=(Dh/L)*Re*WATER.Pr;
+  const Nu=3.66+(0.065*Gz)/(1+0.04*Math.pow(Gz,2/3));
+  const htc=Nu*WATER.k/Dh;
+  const f=geomFactors(o.geom,o.angleDeg);
+  const Awet=2*(w+h)*L*25;
+  const Rconv=1/(htc*Awet*f.area);
+  const R=0.08+Rconv+0.12/Math.max(u,0.05)*0.6;
+  const fric=Re>0?64/Re:0;
+  const dP=fric*(L/Dh)*(WATER.rho*u*u/2)*f.drag;
+  const dT=R*o.fluxWcm2*1e4*1e-4;
+  return{Re,Nu,htc,R,dPkPa:dP/1000,dT,DhUm:Dh*1e6};
+}
+function compare(o){
+  const base=simulate(Object.assign({},o,{geom:'smooth'}));
+  return['smooth','cyl','tapered'].map(g=>{
+    const r=simulate(Object.assign({},o,{geom:g}));
+    const pec=(base.R/r.R)/Math.cbrt(Math.max(r.dPkPa,1e-9)/Math.max(base.dPkPa,1e-9));
+    return Object.assign({geom:g,pec:g==='smooth'?1:pec},r);
+  });
+}
+if(typeof module!=='undefined')module.exports={simulate,compare,geomFactors};
+</script>
+<script>
+const $=id=>document.getElementById(id);
+function inputs(){return{geom:$('geom').value,velocity:+$('vel').value,angleDeg:+$('angle').value,fluxWcm2:+$('flux').value,widthUm:+$('width').value,heightUm:+$('height').value}}
+const fmt=(x,d=3)=>Number(x).toFixed(d);
+function sweep(o){const pts=[];for(let v=0.1;v<=1.201;v+=0.05){const r=simulate(Object.assign({},o,{velocity:+v.toFixed(2)}));pts.push({v:+v.toFixed(2),R:r.R,dP:r.dPkPa,Re:r.Re})}return pts}
+function draw(o){
+  const c=$('chart'),x=c.getContext('2d'),pts=sweep(o);x.clearRect(0,0,c.width,c.height);
+  const pad=55,W=c.width-pad*1.4,H=c.height-pad*1.3;
+  const maxR=Math.max.apply(null,pts.map(p=>p.R))*1.1,maxP=Math.max.apply(null,pts.map(p=>p.dP))*1.1;
+  x.strokeStyle='#ffffff33';x.strokeRect(pad,20,W,H);x.fillStyle='#aab0d6';x.font='13px system-ui';
+  x.fillText('velocity m/s',pad+W/2-40,c.height-12);x.fillText(maxR.toFixed(2),8,30);x.fillText(maxP.toFixed(1),c.width-48,30);
+  const line=(key,max,color)=>{x.beginPath();x.strokeStyle=color;x.lineWidth=3;pts.forEach((p,i)=>{const px=pad+W*(p.v-0.1)/1.1,py=20+H-(p[key]/max)*H;i?x.lineTo(px,py):x.moveTo(px,py)});x.stroke()};
+  line('R',maxR,'#ff7a59');line('dP',maxP,'#4cc9f0');
+}
+function render(){
+  const o=inputs();
+  $('vVal').textContent=o.velocity.toFixed(2)+' m/s';$('aVal').textContent=o.angleDeg+'°';
+  $('qVal').textContent=o.fluxWcm2+' W/cm²';$('wVal').textContent=o.widthUm+' µm';$('hVal').textContent=o.heightUm+' µm';
+  const r=simulate(o),rows=compare(o),sel=rows.find(x=>x.geom===o.geom);
+  const cards=[['Thermal resistance',fmt(r.R)+' K/W'],['Pressure drop',fmt(r.dPkPa,2)+' kPa'],['PEC vs smooth',fmt(sel.pec,2)],['Reynolds number',Math.round(r.Re)],['Nusselt number',fmt(r.Nu,2)],['Wall ΔT estimate',fmt(r.dT,1)+' K']];
+  $('metrics').innerHTML=cards.map(c=>'<div class="metric"><small>'+c[0]+'</small><b>'+c[1]+'</b></div>').join('');
+  const names={smooth:'Smooth',cyl:'Cylindrical fins',tapered:'Tapered fins ('+o.angleDeg+'°)'};
+  $('table').innerHTML='<table><tr><th>Geometry</th><th>R (K/W)</th><th>ΔP (kPa)</th><th>PEC</th></tr>'+
+    rows.map(x=>'<tr><td>'+names[x.geom]+'</td><td>'+fmt(x.R)+'</td><td>'+fmt(x.dPkPa,2)+'</td><td>'+fmt(x.pec,2)+'</td></tr>').join('')+'</table>';
+  const best=rows.slice().sort((a,b)=>b.pec-a.pec)[0];
+  $('verdict').textContent='Best PEC at these settings: '+names[best.geom]+'. PEC > 1 means the thermal gain outweighs the pumping penalty versus a smooth channel.';
+  draw(o);
+}
+['geom','vel','angle','flux','width','height'].forEach(id=>$(id).addEventListener('input',render));
+$('csv').onclick=()=>{const o=inputs();let s='velocity_m_s,thermal_resistance_K_W,pressure_drop_kPa,reynolds\n';
+  sweep(o).forEach(p=>{s+=p.v+','+p.R.toFixed(4)+','+p.dP.toFixed(4)+','+p.Re.toFixed(1)+'\n'});
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([s],{type:'text/csv'}));a.download='heatsink_sweep.csv';a.click()};
+render();
+</script></body></html>
